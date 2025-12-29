@@ -14,9 +14,9 @@ I want to access my Jellyfin server from anywhere. Here is how I achieved this u
 
 At home, I run a NAS with Jellyfin to watch my own media. Previously, I had used Plex, but I decided to make the change to Jellyfin after a few frustrations.
 
-Plex had a service for easily connecting to your home server from anywhere called "Plex Remote Access," which I often used while traveling and was a must-have for my Jellyfin setup.
+Plex had a service for easily connecting to your home server from anywhere called "Plex Remote Access," which I often used while traveling, and I'd like to implement support for this with my Jellyfin setup.
 
-This was also an opportune time to harden the security of my NAS. Instead of opening my server to the world, I wanted to use Wireguard as the only remote access to my NAS.
+Using Wireguard as the only remote access was also a hard requirement. NAS's are a target and keeping it in my private network strengthens the security of my system.
 
 Tailscale seemed like a great fit, as I had already replaced Synology's QuickConnect service with Tailscale + SSH.
 
@@ -57,19 +57,17 @@ You can find the complete flake on my [GitHub](https://github.com/clundin55/NixO
 With the RPi added as a target to the flake, I defined the RPi config. Here are the highlights:
 
 ```nix
-# Define a Systemd service to open an SSH tunnel to the NAS.
+# Define a NGINX reverse proxy service to forward traffic to the NAS.
 # This allows other devices to connect to Jellyfin through the RPi.
-systemd.services.jellyfin = {
+services.nginx = {
   enable = true;
-  description = "Jellyfin SSH gateway";
-  after = [ "sshd.target" ];
-  wantedBy = [ "multi-user.target" ];
-
-  serviceConfig = {
-    Type = "simple";
-    ExecStart = "${pkgs.openssh}/bin/ssh -v jellyfin-proxy";
-    Restart = "on-failure";
-    RestartSec = "15s";
+  recommendedProxySettings = true;
+  virtualHosts."jellyfin" = {
+    listen = [ { addr = "0.0.0.0"; port = 8096; } ];
+    locations."/" = {
+      proxyPass = "http://${jellyfin-host-ip}:8096";
+      proxyWebsockets = true;
+    };
   };
 };
 
@@ -77,7 +75,7 @@ systemd.services.jellyfin = {
 # Don't forget to add the RPi to your tailnet!
 services.tailscale.enable = true;
 
-# Allow other devices to connect to the Jellyfin port
+# Allow other devices to connect to the Jellyfin port and allow remote administration over ssh.
 networking.firewall = {
   enable = true;
   allowedTCPPorts = [
@@ -86,35 +84,12 @@ networking.firewall = {
   ];
 };
 
-# Enable SSH. We will use a Gateway port to allow other devices to use the tunnel.
 services.openssh.enable = true;
-services.openssh.settings.GatewayPorts = "yes";
 ```
 
 You can find the complete config on my [GitHub](https://github.com/clundin55/NixOS/blob/master/systems/rpi/rpi.nix).
 
-## Configuring the SSH tunnel
-
-This is a snippet of the SSH config I use to forward the Jellyfin port.
-
-```
-Host jellyfin-proxy
-  HostName $TAILSCALE_IP_OF_JELLYFIN_MACHINE
-  User $YOUR_USER
-  LocalForward 8096 127.0.0.1:8096 # Forward Jellyfin port over SSH
-  SessionType none
-  GatewayPorts yes # Allow other devices to access Jellyfin
-  ServerAliveInterval 240 # Keep SSH connection alive
-```
-
 
 # Conclusion
 
-Success! I have an easy way to bridge Jellyfin to any remote network. I have successfully run this setup in multiple locations. It's as simple as looking up the local IP address of the RPi and pointing any Jellyfin client to it.
-
-In the future, I would like to use HTTPS for this port and further harden the Tailscale connection, but I am happy with the result!
-
-
-
-
-
+Success! Now local devices can communicate with Jellyfin using the RPi as a bridge!
