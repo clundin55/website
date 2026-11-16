@@ -18,7 +18,7 @@ Plex had a service for easily connecting to your home server from anywhere calle
 
 This was also an opportune time to harden the security of my NAS. Instead of opening my server to the world, I wanted to use Wireguard as the only remote access to my NAS.
 
-Tailscale seemed like a great fit, as I had already replaced Synology's QuickConnect service with Tailscale + SSH.
+Tailscale seemed like a great fit, as I had already replaced Synology's QuickConnect service with Tailscale + nginx.
 
 ## Setting up the Raspberry Pi (RPi)
 
@@ -57,19 +57,23 @@ You can find the complete flake on my [GitHub](https://github.com/clundin55/NixO
 With the RPi added as a target to the flake, I defined the RPi config. Here are the highlights:
 
 ```nix
-# Define a Systemd service to open an SSH tunnel to the NAS.
-# This allows other devices to connect to Jellyfin through the RPi.
-systemd.services.jellyfin = {
+# Define a nginx service to forward Jellyfin traffic to NAS.
+# This allows other devices to connect to Jellyfin via the RPi.
+services.nginx = {
   enable = true;
-  description = "Jellyfin SSH gateway";
-  after = [ "sshd.target" ];
-  wantedBy = [ "multi-user.target" ];
-
-  serviceConfig = {
-    Type = "simple";
-    ExecStart = "${pkgs.openssh}/bin/ssh -v jellyfin-proxy";
-    Restart = "on-failure";
-    RestartSec = "15s";
+  recommendedProxySettings = true;
+  virtualHosts."jellyfin" = {
+    listen = [
+      {
+        addr = "0.0.0.0";
+        port = 8096;
+      }
+    ];
+    locations."/" = {
+      # This is the tailnet IP address of my Jellyfin server.
+      proxyPass = "http://100.113.49.85:8096";
+      proxyWebsockets = true;
+    };
   };
 };
 
@@ -81,32 +85,12 @@ services.tailscale.enable = true;
 networking.firewall = {
   enable = true;
   allowedTCPPorts = [
-    22 # SSH port
     8096 # Jellyfin port
   ];
 };
-
-# Enable SSH. We will use a Gateway port to allow other devices to use the tunnel.
-services.openssh.enable = true;
-services.openssh.settings.GatewayPorts = "yes";
 ```
 
 You can find the complete config on my [GitHub](https://github.com/clundin55/NixOS/blob/master/systems/rpi/rpi.nix).
-
-## Configuring the SSH tunnel
-
-This is a snippet of the SSH config I use to forward the Jellyfin port.
-
-```
-Host jellyfin-proxy
-  HostName $TAILSCALE_IP_OF_JELLYFIN_MACHINE
-  User $YOUR_USER
-  LocalForward 8096 127.0.0.1:8096 # Forward Jellyfin port over SSH
-  SessionType none
-  GatewayPorts yes # Allow other devices to access Jellyfin
-  ServerAliveInterval 240 # Keep SSH connection alive
-```
-
 
 # Conclusion
 
